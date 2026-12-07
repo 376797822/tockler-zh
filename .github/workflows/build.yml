@@ -198,11 +198,11 @@ jobs:
                   pnpm build
                   pnpm prepare_client
                   if [[ "${{ runner.os }}" == "macOS" ]]; then
-                    pnpm release -- --mac --arch=${{ matrix.arch }}
+                    pnpm release -- --mac --arch=${{ matrix.arch }} --publish never
                   elif [[ "${{ runner.os }}" == "Windows" ]]; then
-                    pnpm release -- --win
+                    pnpm release -- --win --publish never
                   else
-                    pnpm release -- --linux
+                    pnpm release -- --linux --publish never
                   fi
                   cd ..
 

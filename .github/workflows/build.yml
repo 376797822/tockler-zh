@@ -200,7 +200,7 @@ jobs:
                   if [[ "${{ runner.os }}" == "macOS" ]]; then
                     pnpm release -- --mac --arch=${{ matrix.arch }} --publish never
                   elif [[ "${{ runner.os }}" == "Windows" ]]; then
-                    pnpm release -- --win --publish never
+                    pnpm build_windows
                   else
                     pnpm release -- --linux --publish never
                   fi

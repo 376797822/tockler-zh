@@ -1,0 +1,122 @@
+appId: 'ee.trimatech.tockler'
+productName: 'Tockler'
+# The app's code is packed into app.asar and Electron checks that archive against a hash that is part of
+# the signed app (see electronFuses below). Loose .js files could be edited by any program that can write
+# to the app folder, and would then run with Tockler's permissions and its keychain access.
+asar: true
+asarUnpack:
+    - shared
+
+npmRebuild: false
+
+# Switches burnt into the Electron binary at packaging time. Each one closes a way for another program
+# on the computer to run its own code as Tockler, and so read what only Tockler is allowed to read:
+# the Accessibility and Screen Recording grants, and the key of a locked database.
+electronFuses:
+    # ELECTRON_RUN_AS_NODE=1 turns the app into a plain Node.js that runs any script given to it.
+    runAsNode: false
+    # NODE_OPTIONS=--require=... loads a script into the main process at start.
+    enableNodeOptionsEnvironmentVariable: false
+    # --inspect opens a debugger on the main process.
+    enableNodeCliInspectArguments: false
+    # Refuse to start when app.asar does not match the hash recorded at build time (macOS and Windows).
+    enableEmbeddedAsarIntegrityValidation: true
+    # Never load the app from an "app" folder placed beside app.asar.
+    onlyLoadAppFromAsar: true
+    # The page is served under app://, so file:// needs no special rights any more. Left on because
+    # src/app/move-page-storage.ts reads the storage of the old file:// page. Set it to false, and delete that
+    # file, once most people have started a version that has it.
+    grantFileProtocolExtraPrivileges: true
+    # Flipping fuses breaks the ad-hoc signature of unsigned arm64 builds. Signed builds are signed afterwards.
+    resetAdHocDarwinSignature: true
+
+directories:
+    output: 'packaged'
+files:
+    - 'dist-electron/**/*'
+    - 'package.json'
+    - 'shared/**/*'
+    # Only better-sqlite3 and get-windows are needed as packages: Vite bundles everything else, which is why the
+    # rest sits in devDependencies. Of these two, leave out what is only needed to compile them.
+    - '!node_modules/better-sqlite3/{deps,src}/**'
+    - '!node_modules/get-windows/Sources/**'
+    - '!node_modules/*/build/Release/obj.target/**'
+    # better-sqlite3 brings a binary per platform and processor. Keep this list here: a `files` list under `mac`,
+    # `win` or `linux` replaces the three folders above, and the whole project ends up in the app.
+    - '!node_modules/better-sqlite3/prebuilds/!(*-${arch}).node'
+    - '!node_modules/better-sqlite3/prebuilds/linuxmusl-*.node'
+
+publish:
+    - github
+
+mac:
+    category: public.app-category.productivity
+    hardenedRuntime: true
+    gatekeeperAssess: false
+    icon: build/icon.icns
+    entitlements: './build/entitlements.mac.plist'
+    entitlementsInherit: 'build/entitlements.mac.plist'
+    asarUnpack: '**/*.node'
+    darkModeSupport: true
+    electronUpdaterCompatibility: '>=2.16.0'
+    extendInfo:
+        LSUIElement: 1
+    compression: 'maximum'
+    electronLanguages: ['en']
+    target:
+        - target: dmg
+        - target: zip
+
+mas:
+    entitlements: './build/entitlements.mas.plist'
+    entitlementsInherit: './build/entitlements.mas.plist'
+    type: distribution
+    # Not in the repository. Download a current one from the Apple developer site before a Mac App Store build.
+    provisioningProfile: embedded.provisionprofile
+
+win:
+    # No artifactName here: the MSI target writes its own over it, for every target that has none.
+    electronUpdaterCompatibility: '>=2.16.0'
+    target:
+        - target: nsis
+          arch:
+              - x64
+              - arm64
+        - target: portable
+          arch:
+              - x64
+              - arm64
+        # For Intune, Configuration Manager and group policy. It does not update itself (see app-updater.ts).
+        - target: msi
+          arch:
+              - x64
+
+nsis:
+    artifactName: ${name}-${version}-setup-${os}-${arch}.${ext}
+    oneClick: false
+    allowToChangeInstallationDirectory: true
+    differentialPackage: false
+portable:
+    artifactName: ${name}-${version}-portable-${os}-${arch}.${ext}
+msi:
+    artifactName: ${name}-${version}-${os}-${arch}.${ext}
+    oneClick: false
+    perMachine: true
+linux:
+    category: Utility
+    electronUpdaterCompatibility: '>=2.16.0'
+    target:
+        - AppImage
+snap:
+    confinement: devmode
+    assumes:
+        - common-data-dir
+        - command-chain
+    layout:
+        /usr/bin/xprop:
+            bind-file: $SNAP/xprop
+        /usr/bin/xwininfo:
+            bind-file: $SNAP/xwininfo
+
+dmg:
+    sign: false

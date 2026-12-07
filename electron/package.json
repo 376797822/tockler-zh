@@ -1,0 +1,103 @@
+{
+    "name": "tockler",
+    "productName": "Tockler",
+    "version": "4.0.23",
+    "description": "Tockler",
+    "author": "Maigo Erit <maigo.erit@gmail.com>",
+    "license": "GPL-2.0",
+    "main": "dist-electron/index.js",
+    "repository": {
+        "type": "git",
+        "url": "git@github.com:MayGo/tockler.git"
+    },
+    "pnpm": {
+        "supportedArchitectures": {
+            "os": [
+                "win32",
+                "darwin",
+                "current"
+            ],
+            "cpu": [
+                "x64",
+                "arm64"
+            ]
+        },
+        "overrides": {
+            "rollup@^4": "^4.59.0",
+            "tar@^7": "^8.1.0",
+            "minimatch@^9": "^11.0.10",
+            "minimatch@^10": "^11.0.10",
+            "@esbuild-kit/core-utils>esbuild": "^0.25.12"
+        },
+        "packageExtensions": {
+            "better-sqlite3-multiple-ciphers": {
+                "dependencies": {
+                    "node-gyp": "^13.1.0"
+                }
+            }
+        },
+        "patchedDependencies": {
+            "@mapbox/node-pre-gyp@2.0.3": "patches/@mapbox__node-pre-gyp@2.0.3.patch",
+            "node-gyp@12.4.0": "patches/node-gyp.patch",
+            "node-gyp@13.1.0": "patches/node-gyp.patch"
+        }
+    },
+    "scripts": {
+        "dev": "vite",
+        "build": "tsc -b && vite build",
+        "lint": "oxlint",
+        "test": "TZ=Europe/Tallinn ELECTRON_RUN_AS_NODE=1 electron ./node_modules/vitest/vitest.mjs run",
+        "coverage": "TZ=Europe/Tallinn ELECTRON_RUN_AS_NODE=1 electron ./node_modules/vitest/vitest.mjs run --coverage",
+        "preview": "vite preview",
+        "setup": "pnpm install && npm run postinstall",
+        "db:generate": "drizzle-kit generate",
+        "db:push": "drizzle-kit push:sqlite --schema=./src/drizzle/schema.ts",
+        "db:studio": "drizzle-kit studio --port 3000",
+        "postinstall": "electron-builder install-app-deps",
+        "build_mac": "electron-builder -c electron-builder.yml --mac",
+        "build_linux": "electron-builder -c electron-builder.yml --linux",
+        "build_windows": "electron-builder -c electron-builder.yml --win",
+        "prepare_client": "node -e \"require('fs').cpSync('../client/dist', 'dist-electron', { recursive: true })\"",
+        "release": "electron-builder -c electron-builder.yml"
+    },
+    "dependencies": {
+        "better-sqlite3": "npm:better-sqlite3-multiple-ciphers@^13.2.0",
+        "get-windows": "10.0.0"
+    },
+    "devDependencies": {
+        "@libsql/client": "^0.18.0",
+        "@sentry/electron": "^8.5.0",
+        "@types/better-sqlite3": "^9.6.0",
+        "@types/fs-extra": "^11.0.4",
+        "@types/lodash": "^4.17.28",
+        "@types/luxon": "^3.7.6",
+        "@types/node": "24.19.4",
+        "@types/randomcolor": "^0.5.9",
+        "@vitest/coverage-v8": "^5.1.2",
+        "csv-stringify": "^6.9.0",
+        "drizzle-kit": "^0.31.11",
+        "drizzle-orm": "^0.45.4",
+        "electron": "45.6.0",
+        "electron-builder": "26.18.0",
+        "electron-builder-squirrel-windows": "26.18.0",
+        "electron-context-menu": "5.1.0",
+        "electron-is-dev": "^3.0.1",
+        "electron-log": "^5.4.4",
+        "electron-store": "12.0.0",
+        "electron-traywindow-positioner": "^1.2.1",
+        "electron-updater": "6.8.11",
+        "eventemitter3": "^5.0.4",
+        "fs-extra": "^11.4.1",
+        "lodash": "^4.18.1",
+        "luxon": "^3.7.2",
+        "menubar": "9.5.3",
+        "moment": "2.31.0",
+        "oxlint": "^1.96.0",
+        "oxlint-tsgolint": "^7.0.2009",
+        "randomcolor": "0.6.2",
+        "typescript": "~7.0.2",
+        "vite": "^8.4.0",
+        "vite-plugin-electron": "^1.2.0",
+        "vitest": "^5.1.2"
+    }
+}

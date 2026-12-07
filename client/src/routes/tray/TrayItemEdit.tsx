@@ -1,0 +1,118 @@
+import { useState, useEffect, useRef } from 'react';
+import { ITrackItem } from '../../@types/ITrackItem';
+import { Logger } from '../../logger';
+import { newTaskColor } from '../../theme/theme.utils';
+import { Box, Text } from '@chakra-ui/react';
+import { Field, Input } from '@chakra-ui/react';
+import { Button } from '@chakra-ui/react';
+import { FaPlay } from 'react-icons/fa';
+import { HStack } from '@chakra-ui/react';
+import { ColorPicker } from '../../components/Timeline/ColorPicker';
+import { useWindowFocused } from '../../hooks/windowFocusedHook';
+
+const COLOR_SCOPE_ONLY_THIS = 'ONLY_THIS';
+const EMPTY_SELECTED_ITEM = { app: '', title: '', color: newTaskColor() };
+
+interface TrayItemEditProps {
+    // The tray starts tasks from a name, description and colour; the page fills in the rest.
+    saveTimelineItem: (item: any, colorScope: string) => void;
+    /** Tasks worked on before. A task typed again starts with the colour it already has. */
+    knownTasks?: Pick<ITrackItem, 'app' | 'color'>[];
+}
+
+export const TrayItemEdit = ({ saveTimelineItem, knownTasks = [] }: TrayItemEditProps) => {
+    const { windowIsActive } = useWindowFocused();
+    const [trackItem, setTrackItem] = useState(EMPTY_SELECTED_ITEM);
+    // Set by a press of Start without a name; typing a name clears it.
+    const [nameMissing, setNameMissing] = useState(false);
+    const nameRef = useRef<HTMLInputElement>(null);
+
+    useEffect(() => {
+        if (windowIsActive) {
+            setTrackItem((oldItem) => ({ ...oldItem, color: newTaskColor(knownTasks.map((task) => task.color)) }));
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [windowIsActive]);
+
+    const changeColorHandler = (color) => {
+        Logger.debug('Changed color:', color);
+
+        setTrackItem((oldItem) => ({ ...oldItem, color }));
+    };
+
+    const changeAppName = (e) => {
+        const { value } = e.target;
+        const known = knownTasks.find((task) => task.app.toLowerCase() === value.trim().toLowerCase());
+        setTrackItem((oldItem) => ({ ...oldItem, app: value, color: known?.color ?? oldItem.color }));
+        setNameMissing(false);
+    };
+
+    const changeAppTitle = (e) => {
+        const { value } = e.target;
+
+        setTrackItem((oldItem) => ({ ...oldItem, title: value }));
+    };
+
+    const onSubmit = (event) => {
+        event.preventDefault();
+
+        // The button stays enabled, like Send on the Support page: a press says what is missing.
+        if (!trackItem.app.trim()) {
+            setNameMissing(true);
+            nameRef.current?.focus();
+            return;
+        }
+
+        saveTimelineItem(trackItem, COLOR_SCOPE_ONLY_THIS);
+        setTrackItem((oldItem) => ({
+            ...oldItem,
+            app: '',
+            title: '',
+            color: newTaskColor(knownTasks.map((task) => task.color)),
+        }));
+    };
+
+    return (
+        <form onSubmit={onSubmit} aria-label="开始任务" noValidate>
+            {/* Two rows: the name has the popup's whole width, and the description has what the colour and
+                Start leave of the second, so a sentence fits while it is typed. */}
+            <Field.Root required invalid={nameMissing}>
+                <Field.Label mb={1} textStyle="xs">
+                    任务
+                    <Field.RequiredIndicator />
+                </Field.Label>
+                <Input
+                    ref={nameRef}
+                    value={trackItem.app}
+                    placeholder="例如：客户项目"
+                    aria-describedby={nameMissing ? 'tray-task-name-error' : undefined}
+                    onChange={changeAppName}
+                />
+            </Field.Root>
+            <HStack gap={2} alignItems="flex-end" mt={2}>
+                <Field.Root flex="1">
+                    <Field.Label mb={1} textStyle="xs">
+                        描述
+                    </Field.Label>
+                    <Input value={trackItem.title} placeholder="选填" onChange={changeAppTitle} />
+                </Field.Root>
+                {/* Labelled like the field beside it. */}
+                <Box>
+                    <Text textStyle="xs" fontWeight="medium" mb={1} aria-hidden>
+                        颜色
+                    </Text>
+                    <ColorPicker color={trackItem.color} onChange={changeColorHandler} label="任务颜色" />
+                </Box>
+                <Button type="submit">
+                    <FaPlay size="0.75em" />
+                    开始
+                </Button>
+            </HStack>
+            {nameMissing && (
+                <Text id="tray-task-name-error" role="alert" color="fg.error" textStyle="xs" mt={1}>
+                    请输入任务名称以开始计时。
+                </Text>
+            )}
+        </form>
+    );
+};

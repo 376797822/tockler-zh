@@ -1,0 +1,342 @@
+name: Build
+on:
+    push:
+        branches:
+            - master
+    pull_request:
+        types: [opened, synchronize, reopened]
+
+# Add concurrency to cancel outdated builds
+concurrency:
+    group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+    cancel-in-progress: true
+
+# Read only, unless a job asks for more
+permissions:
+    contents: read
+
+jobs:
+    test:
+        name: Test
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+              with:
+                  persist-credentials: false
+
+            - name: Setup Node.js
+              uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+              with:
+                  node-version: 24.x
+
+            - name: Install pnpm
+              uses: pnpm/action-setup@eae0cfeb286e66ffb5155f1a79b90583a127a68b # v2
+              with:
+                  version: 9
+                  run_install: false
+
+            - name: Install Dependencies (Electron)
+              # One native module at a time: two of them unpack the Node headers into the same folder, and when that
+              # happens between one's configure and make, the install fails
+              run: |
+                  cd electron
+                  pnpm install --child-concurrency=1
+                  cd ..
+
+            - name: Lint Electron
+              run: |
+                  cd electron
+                  pnpm lint
+                  cd ..
+
+            - name: Run Electron Tests with Coverage
+              run: |
+                  cd electron
+                  pnpm coverage
+                  cd ..
+
+            - name: Install Dependencies (Client)
+              run: |
+                  cd client
+                  pnpm install 
+                  cd ..
+
+            - name: Lint Client
+              run: |
+                  cd client
+                  pnpm lint
+                  cd ..
+
+            - name: Run Client Tests with Coverage
+              run: |
+                  cd client
+                  pnpm coverage
+                  cd ..
+
+    build:
+        name: Build (${{ matrix.os }}-${{ matrix.arch }})
+        needs: [test]
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 60 # Set maximum job runtime
+        permissions:
+            contents: write # electron-builder uploads to the release
+            id-token: write # the two below sign the build provenance
+            attestations: write
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - os: ubuntu-latest
+                      node-version: 24.x
+                      arch: x64
+                    # windows-latest ships Visual Studio 2026, which electron-builder's node-gyp can't detect yet
+                    - os: windows-2022
+                      node-version: 24.x
+                      arch: x64
+                    - os: macos-15-intel
+                      node-version: 24.x
+                      arch: x64
+                    - os: macos-latest
+                      node-version: 24.x
+                      arch: arm64
+
+        steps:
+            - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+              with:
+                  persist-credentials: false
+
+            - name: Setup Node.js
+              uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+              with:
+                  node-version: ${{ matrix.node-version }}
+
+            - name: Install pnpm
+              uses: pnpm/action-setup@eae0cfeb286e66ffb5155f1a79b90583a127a68b # v2
+              with:
+                  version: 9
+                  run_install: false
+
+            - name: Get Package Version
+              id: package_version
+              shell: bash
+              run: echo "PACKAGE_VERSION=$(node -p -e "require('./electron/package.json').version")" >> $GITHUB_ENV
+
+            # Pull requests build without any secret: their code, and that of every new dependency, runs in this job
+            - name: Setup Sentry Release
+              if: runner.os == 'Linux' && github.event_name == 'push'
+              env:
+                  SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+                  SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+              run: |
+                  pnpm dlx @sentry/cli@3.8.2 releases set-commits "${{ env.PACKAGE_VERSION }}" --commit "${{ github.repository }}@${{ github.sha }}"
+                  pnpm dlx @sentry/cli@3.8.2 releases new "${{ env.PACKAGE_VERSION }}"
+
+            - name: Install Python Setuptools on Ubuntu
+              if: runner.os == 'Linux'
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y python3-setuptools
+
+            - name: Install Python Setuptools on macOS
+              if: runner.os == 'macOS'
+              run: brew install python-setuptools
+
+            - name: Install Python Setuptools on Windows
+              if: runner.os == 'Windows'
+              run: |
+                  python -m pip install --upgrade pip
+                  pip install setuptools
+
+            - name: Install Dependencies (Electron)
+              # One native module at a time: two of them unpack the Node headers into the same folder, and when that
+              # happens between one's configure and make, the install fails
+              run: |
+                  cd electron
+                  pnpm install --child-concurrency=1
+                  cd ..
+
+            - name: Install Dependencies (Client)
+              run: |
+                  cd client
+                  pnpm install 
+                  cd ..
+
+            - name: Build Client
+              env:
+                  VITE_TEMPLATE_ID: ${{ github.event_name == 'push' && secrets.VITE_TEMPLATE_ID || '' }}
+                  VITE_SERVICE_ID: ${{ github.event_name == 'push' && secrets.VITE_SERVICE_ID || '' }}
+                  VITE_USER_ID: ${{ github.event_name == 'push' && secrets.VITE_USER_ID || '' }}
+              run: |
+                  cd client
+                  pnpm build
+                  cd ..
+
+            - name: Create .env file
+              shell: bash
+              env:
+                  SENTRY_DSN: ${{ github.event_name == 'push' && secrets.SENTRY_DSN || '' }}
+              run: echo "SENTRY_DSN=$SENTRY_DSN" >> electron/.env
+
+            - name: Build and Release Electron App
+              shell: bash
+              env:
+                  GH_TOKEN: ${{ github.event_name == 'push' && secrets.GITHUB_TOKEN || '' }}
+                  # CSC_LINK is Apple's certificate and is of no use on Windows
+                  CSC_LINK: ${{ github.event_name == 'push' && runner.os != 'Windows' && secrets.CSC_LINK || '' }}
+                  CSC_KEY_PASSWORD: ${{ github.event_name == 'push' && runner.os != 'Windows' && secrets.CSC_KEY_PASSWORD || '' }}
+                  # Windows builds stay unsigned until these two secrets exist
+                  WIN_CSC_LINK: ${{ github.event_name == 'push' && secrets.WIN_CSC_LINK || '' }}
+                  WIN_CSC_KEY_PASSWORD: ${{ github.event_name == 'push' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
+                  APPLE_ID: ${{ github.event_name == 'push' && secrets.APPLE_ID || '' }}
+                  APPLE_APP_SPECIFIC_PASSWORD: ${{ github.event_name == 'push' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+                  APPLE_TEAM_ID: ${{ github.event_name == 'push' && secrets.APPLE_TEAM_ID || '' }}
+                  CSC_IDENTITY_AUTO_DISCOVERY: ${{ runner.os != 'Windows' }}
+
+              run: |
+                  cd electron
+                  # Add flag to reduce console output
+                  export ELECTRON_BUILDER_SILENT=true
+                  pnpm build
+                  pnpm prepare_client
+                  if [[ "${{ runner.os }}" == "macOS" ]]; then
+                    pnpm release -- --mac --arch=${{ matrix.arch }}
+                  elif [[ "${{ runner.os }}" == "Windows" ]]; then
+                    pnpm release -- --win
+                  else
+                    pnpm release -- --linux
+                  fi
+                  cd ..
+
+            # The installers people download, installed and started on this runner
+            - name: Smoke Test (macOS)
+              if: runner.os == 'macOS'
+              timeout-minutes: 10
+              run: |
+                  hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" electron/packaged/*.dmg
+                  ditto "$RUNNER_TEMP/dmg/Tockler.app" "$RUNNER_TEMP/installed/Tockler.app"
+                  hdiutil detach "$RUNNER_TEMP/dmg"
+                  cd electron
+                  node ../.github/scripts/smoke-test-package.mjs "$RUNNER_TEMP/installed/Tockler.app/Contents/MacOS/Tockler"
+
+            - name: Smoke Test (Linux)
+              if: runner.os == 'Linux'
+              timeout-minutes: 10
+              run: |
+                  sudo apt-get install -y xvfb dbus-x11 gnome-keyring libsecret-1-0
+                  # Ubuntu 24.04 keeps Chromium's sandbox from starting for an app without an AppArmor profile
+                  sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+                  cd electron
+                  chmod +x packaged/*.AppImage
+                  appimage=$(realpath packaged/*.AppImage)
+                  (cd "$RUNNER_TEMP" && "$appimage" --appimage-extract > /dev/null)
+                  xvfb-run -a node ../.github/scripts/smoke-test-package.mjs "$RUNNER_TEMP/squashfs-root/tockler"
+                  APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a node ../.github/scripts/smoke-test-package.mjs "$appimage" --start-only
+
+            - name: Smoke Test (Windows)
+              if: runner.os == 'Windows'
+              timeout-minutes: 15
+              shell: pwsh
+              run: |
+                  $version = $env:PACKAGE_VERSION
+                  function Install($file, $arguments) {
+                      $process = Start-Process $file -ArgumentList $arguments -Wait -PassThru
+                      if ($process.ExitCode -ne 0) { throw "$file exited with $($process.ExitCode)" }
+                  }
+                  cd electron
+                  # /D has to come last and takes no quotes
+                  Install "packaged\tockler-$version-setup-win-x64.exe" "/S /D=$env:RUNNER_TEMP\nsis"
+                  node ../.github/scripts/smoke-test-package.mjs "$env:RUNNER_TEMP\nsis\Tockler.exe"
+                  if ($LASTEXITCODE -ne 0) { exit 1 }
+                  Install "msiexec.exe" "/i `"$PWD\packaged\tockler-$version-win-x64.msi`" /qn /norestart"
+                  node ../.github/scripts/smoke-test-package.mjs "$env:ProgramFiles\Tockler\Tockler.exe" --start-only
+                  if ($LASTEXITCODE -ne 0) { exit 1 }
+
+            # Packaged builds cannot be driven from outside, so this runs the same code unpackaged
+            - name: Database Lock Test
+              timeout-minutes: 10
+              shell: bash
+              run: |
+                  cd electron
+                  if [[ "${{ runner.os }}" == "Linux" ]]; then
+                    xvfb-run -a dbus-run-session -- bash -c 'printf test | gnome-keyring-daemon --unlock --components=secrets > /dev/null && node ../.github/scripts/lock-test.mjs'
+                    xvfb-run -a node ../.github/scripts/lock-test.mjs --expect-unavailable
+                  else
+                    node ../.github/scripts/lock-test.mjs
+                  fi
+
+            # electron-builder only logs a line when the certificate is expired, and carries on without signing
+            - name: Check macOS Signature
+              if: runner.os == 'macOS' && github.event_name == 'push'
+              run: |
+                  app="$RUNNER_TEMP/installed/Tockler.app"
+                  codesign --verify --deep --strict --verbose=1 "$app"
+                  spctl -a -vv "$app"
+                  xcrun stapler validate "$app"
+
+            - name: Upload Sentry Sourcemaps
+              if: runner.os == 'Linux' && github.event_name == 'push'
+              env:
+                  SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+                  SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+              run: |
+                  pnpm dlx @sentry/cli@3.8.2 sourcemaps upload --release "${{ env.PACKAGE_VERSION }}" --url-prefix "~/dist/assets" ./client/dist/assets/
+                  pnpm dlx @sentry/cli@3.8.2 releases finalize "${{ env.PACKAGE_VERSION }}"
+
+            - name: Attest Build Provenance
+              if: github.event_name == 'push'
+              uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+              with:
+                  subject-path: |
+                      electron/packaged/*.dmg
+                      electron/packaged/*.zip
+                      electron/packaged/*.AppImage
+                      electron/packaged/*.exe
+                      electron/packaged/*.msi
+
+            - name: Upload Artifacts
+              uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+              with:
+                  name: ${{ matrix.os }}-build
+                  path: |
+                      electron/packaged/*.dmg
+                      electron/packaged/*.AppImage
+                      electron/packaged/*.deb
+                      electron/packaged/*.rpm
+                      electron/packaged/*.exe
+                      electron/packaged/*.msi
+
+            - name: Upload macOS Update Manifest
+              if: runner.os == 'macOS'
+              uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+              with:
+                  name: mac-manifest-${{ matrix.arch }}
+                  path: electron/packaged/latest-mac.yml
+                  if-no-files-found: error
+
+    # Both macOS builds upload a latest-mac.yml to the release and the last one wins. This puts both in one file.
+    mac-manifest:
+        name: Merge macOS Update Manifests
+        needs: [test, build]
+        # Also when the Linux or Windows build failed: the manifest only depends on the two macOS builds
+        if: ${{ !cancelled() && github.event_name == 'push' && needs.test.result == 'success' }}
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+        steps:
+            - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+              with:
+                  persist-credentials: false
+
+            - name: Download Manifests
+              uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+              with:
+                  pattern: mac-manifest-*
+                  path: manifests
+
+            - name: Merge and Upload
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  node .github/scripts/merge-mac-manifests.mjs manifests/mac-manifest-x64/latest-mac.yml manifests/mac-manifest-arm64/latest-mac.yml latest-mac.yml
+                  cat latest-mac.yml
+                  gh release upload "v$(node -p "require('./electron/package.json').version")" latest-mac.yml --clobber
